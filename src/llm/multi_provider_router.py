@@ -31,6 +31,8 @@ DEFAULT_CHAINS = {
               ("openrouter", "google/gemma-4-31b-it:free")],
 }
 DAILY_LIMITS = {"openrouter": 50, "groq": 1000}
+# مهلة لكل مزود بالثواني: Gemini قصيرة لأن 503 عنده كانت بتاخد 14 إلى 20 ثانية قبل التبديل (قياس حي 2026-12-04)
+TIMEOUTS = {"gemini": 10, "groq": 15, "openrouter": 20}
 MIN_INTERVAL = {"gemini": 0.0, "groq": 0.05, "openrouter": 1.0}  # تباعد استرشادي من اختياري
 RETRY_STATUS = (0, 408, 429, 500, 502, 503, 504)
 
@@ -142,14 +144,14 @@ class MultiProviderRouter:
             body = {"contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {"maxOutputTokens": max_output, "temperature": 0.3}}
             status, data = self._post(GEMINI_URL % model, {"content-type": "application/json", "x-goog-api-key": key},
-                                      json.dumps(body, ensure_ascii=False).encode("utf-8"))
+                                      json.dumps(body, ensure_ascii=False).encode("utf-8"), TIMEOUTS["gemini"])
             text, tokens = _gemini_text(data) if status == 200 else ("", 0)
         else:
             url = GROQ_URL if provider == "groq" else OPENROUTER_URL
             body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_output,
                     "temperature": 0.3}
             status, data = self._post(url, {"content-type": "application/json", "authorization": "Bearer " + key},
-                                      json.dumps(body, ensure_ascii=False).encode("utf-8"))
+                                      json.dumps(body, ensure_ascii=False).encode("utf-8"), TIMEOUTS[provider])
             text, tokens = _openai_text(data) if status == 200 else ("", 0)
         return status, text, tokens
 
