@@ -291,6 +291,13 @@ def execute(parts, text, user_id=None, payload=None, complexity=None, approval_i
         if _why:
             return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)
         _gated = True
+    if not _gated:
+        # الحكم على طلب المستخدم الأصلي بس: سياق الذاكرة المضاف بعدين ما يغيّرش الحكم
+        _orig_agents = [st[0] for st in parts["agents"]["orchestrator_agent"].plan(orig_text)]
+        if any(a in WRITE_AGENTS for a in _orig_agents):
+            _why = approval_gate(parts, approval_id, orig_text)
+            if _why:
+                return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)
     task_id = "task-%d" % int(time.time() * 1000)
     cached = parts["cache"].get(text)
     if cached:
@@ -328,10 +335,6 @@ def execute(parts, text, user_id=None, payload=None, complexity=None, approval_i
                 continue  # مفيش رابط في الطلب: الخلية مش قابلة للتنفيذ بدل ما تفشل
         _kept.append(_n)
     nodes = _kept
-    if not _gated and any(getattr(_n, "agent", "") in WRITE_AGENTS for _n in nodes):
-        _why = approval_gate(parts, approval_id, orig_text)
-        if _why:
-            return _deny(parts, _why, orig_text, task_id, user_id)
     if effective_dry_run(parts):
         _d = []
         for _n in nodes:

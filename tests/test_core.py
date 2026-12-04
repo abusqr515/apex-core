@@ -236,6 +236,11 @@ class TestCoreApprovalGate(unittest.TestCase):
     def test_store_write_node_gated_even_without_danger_words(self):
         r = execute(self.p, "حدّث مخزون المنتج"); self.assertEqual(r["error"], "approval_required")
 
+    def test_memory_context_cannot_trigger_gate(self):
+        # حقيقة محفوظة فيها كلمة "منتج": طلب القراءة ما ينقلبش فعل كتابة
+        self.p["agents"]["personal_memory_agent"].build_context = lambda t, limit=3: t + " [سياق: طلب منتج متجر مخزون]"
+        r = execute(self.p, "اشرح حالة النظام"); self.assertNotEqual(r.get("error"), "approval_required")
+
     def test_read_only_unaffected(self):
         r = execute(self.p, "اشرح حالة النظام"); self.assertNotEqual(r.get("error"), "approval_required")
 
