@@ -24,7 +24,7 @@ from .agents.research_analyst_agent import ResearchAnalystAgent
 from .agents.skill_synthesizer_agent import SkillSynthesizerAgent
 from .agents.voice_multimodal_agent import VoiceMultimodalAgent
 from .execution.router import DailyCapExceeded, SmartModelRouter
-from .llm.multi_provider_router import MultiProviderRouter
+from .llm.multi_provider_router import MultiProviderRouter, groq_transcribe
 from .execution.shadow_runner import ShadowRunner
 from .execution.skills import SkillRejected, SkillSynthesizer
 from .gateway import hmac_auth
@@ -336,10 +336,22 @@ class Handler(BaseHTTPRequestHandler):
             text = data.get("text") or ""
             audio = data.get("audio_base64")
             if audio:
-                tr = transcribe(__import__("base64").b64decode(audio), data.get("audio_mime", "audio/ogg"),
-                                cfg.gemini_keys)
+                raw = __import__("base64").b64decode(audio)
+                mime = data.get("audio_mime", "audio/ogg")
+                tr = {"ok": False, "error": "no_provider"}
+                if cfg.groq_keys:
+                    tr = groq_transcribe(raw, cfg.groq_keys[0], mime=mime, language=data.get("language"))
+                    tr["provider"] = "groq"
                 if not tr.get("ok"):
-                    return self._send(200, {"ok": False, "error": "voice_failed", "detail": tr.get("error")})
+                    g = transcribe(raw, mime, cfg.gemini_keys)
+                    g["provider"] = "gemini"
+                    g["groq_error"] = tr.get("error")
+                    tr = g
+                if not tr.get("ok"):
+                    return self._send(200, {"ok": False, "error": "voice_failed",
+                                            "detail": {"provider": tr.get("provider"),
+                                                       "gemini": tr.get("error"),
+                                                       "groq": tr.get("groq_error")}})
                 text = (text + " " + tr["text"]).strip()
             if not text:
                 return self._send(400, {"ok": False, "error": "empty"})

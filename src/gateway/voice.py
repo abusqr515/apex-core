@@ -5,7 +5,7 @@ import json
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
 
 
-def transcribe(audio_bytes, mime_type="audio/ogg", keys=None, model="gemini-flash-lite",
+def transcribe(audio_bytes, mime_type="audio/ogg", keys=None, model="gemini-3.5-flash-lite",
                post=None, prompt="حوّل الرسالة الصوتية دي لنص عربي زي ما هي، من غير أي تعليق."):
     """بيرجع {ok, text, model, error}. بيجرب المفاتيح بالترتيب."""
     from ..execution.router import default_post
