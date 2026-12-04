@@ -194,5 +194,51 @@ class TestCoreEndToEnd(unittest.TestCase):
         self.assertEqual(drain_queue(p)["drained"], 1); self.assertEqual(calls, [7])
 
 
+class FakeApprovalState:
+    """يحاكي apex-state: موافقة مرة واحدة، منتهية، مربوطة بالـid."""
+    def __init__(self): self.recs = {}; self.used = set()
+    def add(self, aid, text, expired=False): self.recs[aid] = (text, expired)
+    def approval_consume(self, aid, decision):
+        if aid not in self.recs: return {"ok": False, "state": "expired"}
+        if aid in self.used: return {"ok": False, "state": "already_used"}
+        if self.recs[aid][1]: return {"ok": False, "state": "expired"}
+        self.used.add(aid)
+        return {"ok": decision == "yes", "state": "approved" if decision == "yes" else "denied",
+                "record": {"payload": {"text": self.recs[aid][0]}}}
+
+
+class TestCoreApprovalGate(unittest.TestCase):
+    """D-HYB-048: /execute يرفض أي فعل خارجي بدون approval_id صالح لنفس النص، حتى بعد HMAC صحيح."""
+    def setUp(self):
+        self.p = build(ENV); self.st = FakeApprovalState(); self.p["state"] = self.st
+        self.t = "انشر الصفحة الجديدة https://example.com"
+
+    def test_no_approval_rejected(self):
+        r = execute(self.p, self.t); self.assertFalse(r["ok"]); self.assertEqual(r["error"], "approval_required")
+        self.assertEqual(r["reason"], "approval_required")
+
+    def test_unknown_expired_and_mismatch_rejected(self):
+        self.assertEqual(execute(self.p, self.t, approval_id="nope")["reason"], "expired")
+        self.st.add("e1", self.t, expired=True); self.assertEqual(execute(self.p, self.t, approval_id="e1")["reason"], "expired")
+        self.st.add("m1", "احذف حاجة تانية"); self.assertEqual(execute(self.p, self.t, approval_id="m1")["reason"], "approval_mismatch")
+
+    def test_client_flag_is_not_approval(self):
+        r = execute(self.p, self.t, payload={"approved": True}); self.assertEqual(r["error"], "approval_required")
+
+    def test_no_state_means_closed(self):
+        self.p["state"] = None; self.assertEqual(execute(self.p, self.t, approval_id="x")["reason"], "no_state")
+
+    def test_valid_approval_runs_once(self):
+        self.st.add("ok1", self.t)
+        r = execute(self.p, self.t, approval_id="ok1"); self.assertNotEqual(r.get("error"), "approval_required")
+        self.assertEqual(execute(self.p, self.t, approval_id="ok1")["reason"], "already_used")
+
+    def test_store_write_node_gated_even_without_danger_words(self):
+        r = execute(self.p, "حدّث مخزون المنتج"); self.assertEqual(r["error"], "approval_required")
+
+    def test_read_only_unaffected(self):
+        r = execute(self.p, "اشرح حالة النظام"); self.assertNotEqual(r.get("error"), "approval_required")
+
+
 if __name__ == "__main__":
     unittest.main()

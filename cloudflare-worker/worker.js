@@ -101,13 +101,21 @@ export async function handleTelegram(env, update) {
     const uid = String(cb.from && cb.from.id);
     if (String(env.OWNER_USER_ID || '') !== uid) return { ignored: 'not_owner' };
     const [action, aid] = String(cb.data || '').split(':');
-    const out = await state(env, '/approval/consume', { id: aid, decision: action === 'y' ? 'yes' : 'no' });
-    await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: out.state });
-    if (out.state !== 'approved') {
+    if (action !== 'y') {
+      const out = await state(env, '/approval/consume', { id: aid, decision: 'no' });
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: out.state });
       await tg(env, 'sendMessage', { chat_id: cb.message.chat.id, text: out.state === 'denied' ? 'اتلغى.' : `الموافقة ${out.state === 'already_used' ? 'اتستخدمت قبل كده' : 'انتهت'}.` });
       return { approval: out.state };
     }
-    const r = await run(env, cb.message.chat.id, uid, { text: out.record.payload.text, user_id: uid, payload: { approved: true } });
+    // الموافقة بتتستهلك في النواة نفسها (مرة واحدة ومربوطة بالنص)، مش هنا
+    const got = await state(env, '/approval/get', { id: aid });
+    if (got.state !== 'active' || !got.record) {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: got.state });
+      await tg(env, 'sendMessage', { chat_id: cb.message.chat.id, text: `الموافقة ${got.state === 'used' ? 'اتستخدمت قبل كده' : 'انتهت'}.` });
+      return { approval: got.state === 'used' ? 'already_used' : 'expired' };
+    }
+    await tg(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'approved' });
+    const r = await run(env, cb.message.chat.id, uid, { text: got.record.payload.text, user_id: uid, approval_id: aid });
     return { approval: 'approved', run: r };
   }
   if (!msg) return { ignored: 'no_message' };

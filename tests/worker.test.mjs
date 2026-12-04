@@ -11,6 +11,7 @@ const STATE = { async fetch(url, init) {
   if (init.headers['x-apex-key'] !== 'K') return new Response('{}', { status: 403 });
   if (route === '/approval/create') { const id = 'a' + approvals.size; approvals.set(id, { rec: b, used: false }); return J({ ok: true, id }); }
   if (route === '/approval/consume') { const a = approvals.get(b.id); if (!a) return J({ ok: false, state: 'expired' }); if (a.used) return J({ ok: false, state: 'already_used' }); a.used = true; return J({ ok: b.decision === 'yes', state: b.decision === 'yes' ? 'approved' : 'denied', record: a.rec }); }
+  if (route === '/approval/get') { const a = approvals.get(b.id); if (!a) return J({ ok: true, record: null, state: 'missing' }); return J({ ok: true, record: a.rec, state: a.used ? 'used' : 'active' }); }
   if (route === '/log/append') { logs.unshift({ ...b.rec }); return J({ ok: true }); }
   if (route === '/log') { return J({ ok: true, log: logs.slice(0, 4) }); }
   if (route === '/task/push') { queue.push(b.task); return J({ ok: true, id: queue.length }); }
@@ -19,7 +20,7 @@ const fetchImpl = async (url, init) => {
   if (url.includes('api.telegram.org/bot') && url.endsWith('/sendMessage')) { sent.push(JSON.parse(init.body)); return new Response('{"ok":true}'); }
   if (url.includes('/getFile')) return new Response(JSON.stringify({ result: { file_path: 'v/1.oga' } }));
   if (url.includes('/file/bot')) return new Response(new Uint8Array([1, 2, 3]).buffer);
-  if (url.endsWith('/api/v1/execute')) { coreCalls.push({ h: init.headers, b: JSON.parse(init.body) }); if (coreMode === 'down') throw new Error('down'); return new Response(JSON.stringify({ ok: true, answer: 'جواب' })); }
+  if (url.endsWith('/api/v1/execute')) { coreCalls.push({ h: init.headers, b: JSON.parse(init.body) }); { const bb = JSON.parse(init.body); if (bb.approval_id && approvals.get(bb.approval_id)) approvals.get(bb.approval_id).used = true; } if (coreMode === 'down') throw new Error('down'); return new Response(JSON.stringify({ ok: true, answer: 'جواب' })); }
   if (url.endsWith('/healthz')) { if (coreMode === 'down') throw new Error('down'); return new Response('{}'); }
   return new Response('{}', { status: 200 });
 };
@@ -43,7 +44,7 @@ assert.equal(r.via, 'core'); assert.equal(coreCalls.at(-1).b.audio_base64, 'AQID
 r = await handleTelegram(env, msg('احذف الملفات القديمة'));
 assert.equal(r.approval, 'asked'); const before = coreCalls.length; assert.equal(before, 2); assert.ok(sent.at(-1).reply_markup);
 const cb = (data) => ({ callback_query: { id: 'c', from: { id: 42 }, data, message: { chat: { id: 5 } } } });
-r = await handleTelegram(env, cb('y:' + r.id)); assert.equal(r.approval, 'approved'); assert.equal(coreCalls.length, before + 1); assert.equal(coreCalls.at(-1).b.payload.approved, true); ok('approval approved runs once');
+r = await handleTelegram(env, cb('y:' + r.id)); assert.equal(r.approval, 'approved'); assert.equal(coreCalls.length, before + 1); assert.ok(coreCalls.at(-1).b.approval_id); assert.equal(coreCalls.at(-1).b.payload, undefined); ok('approval approved runs once');
 r = await handleTelegram(env, cb('y:a0')); assert.equal(r.approval, 'already_used'); assert.equal(coreCalls.length, before + 1); ok('second consume refused');
 // 6 رفض
 r = await handleTelegram(env, msg('امسح كل حاجة')); r = await handleTelegram(env, cb('n:' + r.id)); assert.equal(r.approval, 'denied'); assert.equal(coreCalls.length, before + 1); ok('deny does not run');

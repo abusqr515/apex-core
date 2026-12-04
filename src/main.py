@@ -250,9 +250,47 @@ def effective_dry_run(parts):
     # مفتاح التشغيل الوحيد هو KV. غياب القيمة أو أي خطأ = مغلق.
     return not live_flag(parts)
 
-def execute(parts, text, user_id=None, payload=None, complexity=None):
+import re as _re0
+# نفس قائمة البوابة (cloudflare-worker/worker.js). أي نص منها = فعل خارجي حساس يحتاج موافقة.
+DANGEROUS_RE = _re0.compile(r"(احذف|امسح|حذف|ادفع|حوّل فلوس|deploy|publish|انشر|rm\s+-rf|drop\s+table|git\s+push)", _re0.I)
+WRITE_AGENTS = ("store_ops_agent",)
+
+
+def approval_gate(parts, approval_id, text):
+    """يرجّع None لو الموافقة صالحة ومرتبطة بنفس النص (وبتتستهلك مرة واحدة)، وإلا سبب الرفض.
+    مبيثقش في أي علم approved جاي من العميل ولا في توقيع HMAC: الحالة من apex-state بس."""
+    st = parts.get("state")
+    if st is None:
+        return "no_state"
+    if not approval_id or not isinstance(approval_id, str):
+        return "approval_required"
+    try:
+        out = st.approval_consume(approval_id, "yes")
+    except Exception:  # noqa: BLE001
+        return "state_error"
+    if not out.get("ok") or out.get("state") != "approved":
+        return out.get("state") or "denied"
+    rec_text = ((out.get("record") or {}).get("payload") or {}).get("text")
+    if (rec_text or "").strip() != (text or "").strip():
+        return "approval_mismatch"
+    return None
+
+
+def _deny(parts, reason, text, task_id, user_id):
+    parts["store"].append_audit("core", "approval_denied", {"task_id": task_id, "reason": reason, "user": user_id})
+    return {"ok": False, "error": "approval_required", "reason": reason, "task_id": task_id}
+
+
+def execute(parts, text, user_id=None, payload=None, complexity=None, approval_id=None):
     """المسار الكامل: تصنيف خطورة → خطة DAG → تنفيذ الوكلاء → نقد → سجل تدقيق → دليل."""
     cfg = parts["config"]
+    orig_text = text
+    _gated = False
+    if DANGEROUS_RE.search(text or ""):
+        _why = approval_gate(parts, approval_id, orig_text)
+        if _why:
+            return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)
+        _gated = True
     task_id = "task-%d" % int(time.time() * 1000)
     cached = parts["cache"].get(text)
     if cached:
@@ -290,6 +328,10 @@ def execute(parts, text, user_id=None, payload=None, complexity=None):
                 continue  # مفيش رابط في الطلب: الخلية مش قابلة للتنفيذ بدل ما تفشل
         _kept.append(_n)
     nodes = _kept
+    if not _gated and any(getattr(_n, "agent", "") in WRITE_AGENTS for _n in nodes):
+        _why = approval_gate(parts, approval_id, orig_text)
+        if _why:
+            return _deny(parts, _why, orig_text, task_id, user_id)
     if effective_dry_run(parts):
         _d = []
         for _n in nodes:
@@ -431,13 +473,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(503, {"ok": False, "error": "busy", "retry_after_s": 5})
             try:
                 res = execute(self.parts, text, data.get("user_id"), data.get("payload"),
-                              data.get("complexity"))
+                              data.get("complexity"), approval_id=data.get("approval_id"))
             except DailyCapExceeded as e:
                 return self._send(429, {"ok": False, "error": "daily_cap", "detail": str(e)})
             except RuntimeError as e:
                 return self._send(503, {"ok": False, "error": "resources", "detail": str(e)[:80]})
             finally:
                 _slots.release()
+            if res.get("error") == "approval_required":
+                return self._send(403, res)
             return self._send(200, redact_dict(res))
         if self.path.startswith("/api/v1/admin/live"):
             on = bool(data.get("on"))
