@@ -33,7 +33,7 @@ class Config:
         self.database_url = e.get("DATABASE_URL", "")
         self.supabase_url = e.get("SUPABASE_URL", "").rstrip("/")
         self.supabase_key = e.get("SUPABASE_SERVICE_KEY", "")
-        self.sqlite_path = e.get("SQLITE_PATH", "/data/apex.sqlite3")
+        self.sqlite_path = e.get("SQLITE_PATH") or ("/data/apex.sqlite3" if os.access("/data", os.W_OK) else "/tmp/apex.sqlite3")
         # المحركات
         self.redis_url = e.get("REDIS_URL", "")
         self.qdrant_url = e.get("QDRANT_URL", "").rstrip("/")
