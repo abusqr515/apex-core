@@ -260,6 +260,22 @@ def execute(parts, text, user_id=None, payload=None, complexity=None):
         return {"ok": True, "task_id": task_id, "cached": True, "answer": cached["answer"],
                 "score": cached["score"], "proofs": []}
     orchestrator = parts["agents"]["orchestrator_agent"]
+    mem = parts["agents"].get("personal_memory_agent")
+    if mem is not None:
+        try:  # حفظ تلقائي لأي حقيقة صريحة بصيغة «كلمة: قيمة»
+            import re as _r
+            _f = _r.search(r"(?:احفظ|اتذكر|سجل|الكود السري|الرقم السري)[^:\n]{0,40}[:\uFF1A]\s*(.+)$", text or "")
+            if _f and any(w in (text or "") for w in ("احفظ", "اتذكر", "سجل", "الكود", "الرقم")):
+                _key = (text or "").split(":")[0].strip()[:60]
+                mem.remember("fact", _key, _f.group(1).strip()[:200])
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            text_ctx = mem.build_context(text, limit=3)
+            if text_ctx and text_ctx != text:
+                text = text_ctx
+        except Exception:  # noqa: BLE001
+            pass
     steps = orchestrator.plan(text)
     nodes = parts["dag"].plan(text, steps)
     import re as _re

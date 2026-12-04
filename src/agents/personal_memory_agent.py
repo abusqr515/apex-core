@@ -4,7 +4,7 @@ import time
 from ..execution.cache import cosine, embed_text
 from .base import Agent
 
-KINDS = ("preference", "project", "style", "decision")
+KINDS = ("preference", "project", "style", "decision", "fact")
 INDEX_KEY = "mem:index"
 
 
