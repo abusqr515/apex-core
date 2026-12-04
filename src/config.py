@@ -19,7 +19,9 @@ def _bool(env, name, default=False):
 class Config:
     def __init__(self, env=None):
         e = env if env is not None else os.environ
-        self.dry_run = _bool(e, "DRY_RUN", True)
+        # LIVE_MODE=true بيطفّي DRY_RUN صراحةً. مفيد لما واجهة الاستضافة ترفض تعديل قيمة موجودة.
+        self.live_mode = _bool(e, "LIVE_MODE", False)
+        self.dry_run = _bool(e, "DRY_RUN", True) and not self.live_mode
         self.port = _int(e, "PORT", 10000)
         # تليجرام
         self.tg_token = e.get("TG_TOKEN", "")
@@ -63,7 +65,7 @@ class Config:
     def masked(self):
         """ملخص آمن: بيقول موجود/مش موجود، مش القيمة."""
         return {
-            "dry_run": self.dry_run,
+            "dry_run": self.dry_run, "live_mode": self.live_mode,
             "tg_token": bool(self.tg_token),
             "owner_set": bool(self.owner_user_id),
             "hmac_set": bool(self.hmac_secret),
