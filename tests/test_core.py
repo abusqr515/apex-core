@@ -241,6 +241,11 @@ class TestCoreApprovalGate(unittest.TestCase):
         self.p["agents"]["personal_memory_agent"].build_context = lambda t, limit=3: t + " [سياق: طلب منتج متجر مخزون]"
         r = execute(self.p, "اشرح حالة النظام"); self.assertNotEqual(r.get("error"), "approval_required")
 
+    def test_variant_spellings_gated(self):
+        # D-HYB-052: «نشر» و«إنشر» و«ارفع» و«حوّل فلوس» كانوا بيفلتوا من الفحص
+        for t in ("نشر اختبار", "إنشر الصفحة", "أنشر الصفحة", "ارفع الملف", "حوّل فلوس لفلان", "رفع المحتوى"):
+            r = execute(self.p, t); self.assertEqual(r.get("error"), "approval_required", t)
+
     def test_read_only_unaffected(self):
         r = execute(self.p, "اشرح حالة النظام"); self.assertNotEqual(r.get("error"), "approval_required")
 

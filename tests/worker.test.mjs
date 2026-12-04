@@ -46,6 +46,7 @@ assert.equal(r.approval, 'asked'); const before = coreCalls.length; assert.equal
 const cb = (data) => ({ callback_query: { id: 'c', from: { id: 42 }, data, message: { chat: { id: 5 } } } });
 r = await handleTelegram(env, cb('y:' + r.id)); assert.equal(r.approval, 'approved'); assert.equal(coreCalls.length, before + 1); assert.ok(coreCalls.at(-1).b.approval_id); assert.equal(coreCalls.at(-1).b.payload, undefined); ok('approval approved runs once');
 r = await handleTelegram(env, cb('y:a0')); assert.equal(r.approval, 'already_used'); assert.equal(coreCalls.length, before + 1); ok('second consume refused');
+r = await handleTelegram(env, msg('إنشر الصفحة')); assert.equal(r.approval, 'asked'); r = await handleTelegram(env, msg('نشر اختبار')); assert.equal(r.approval, 'asked'); assert.equal(coreCalls.length, before + 1); ok('variant spellings need approval');
 // 6 رفض
 r = await handleTelegram(env, msg('امسح كل حاجة')); r = await handleTelegram(env, cb('n:' + r.id)); assert.equal(r.approval, 'denied'); assert.equal(coreCalls.length, before + 1); ok('deny does not run');
 // 7 callback من غير المالك

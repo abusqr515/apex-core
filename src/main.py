@@ -252,7 +252,19 @@ def effective_dry_run(parts):
 
 import re as _re0
 # نفس قائمة البوابة (cloudflare-worker/worker.js). أي نص منها = فعل خارجي حساس يحتاج موافقة.
-DANGEROUS_RE = _re0.compile(r"(احذف|امسح|حذف|ادفع|حوّل فلوس|deploy|publish|انشر|rm\s+-rf|drop\s+table|git\s+push)", _re0.I)
+DANGEROUS_RE = _re0.compile(r"(احذف|امسح|حذف|ادفع|حول\s*فلوس|deploy|publish|انشر|نشر|ارفع|رفع|rm\s+-rf|drop\s+table|git\s+push)", _re0.I)
+_TASHKEEL = _re0.compile("[\u064B-\u0652\u0640]")
+
+
+def norm_ar(t):
+    """يوحّد الألف (أإآ→ا) ويشيل التشكيل والتطويل، عشان «إنشر» و«حوّل» ما يفلتوش من الفحص."""
+    return _TASHKEEL.sub("", (t or "")).replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+
+
+def is_sensitive(text):
+    return bool(DANGEROUS_RE.search(norm_ar(text)))
+
+
 WRITE_AGENTS = ("store_ops_agent",)
 
 
@@ -286,15 +298,15 @@ def execute(parts, text, user_id=None, payload=None, complexity=None, approval_i
     cfg = parts["config"]
     orig_text = text
     _gated = False
-    if DANGEROUS_RE.search(text or ""):
+    if is_sensitive(text):
         _why = approval_gate(parts, approval_id, orig_text)
         if _why:
             return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)
         _gated = True
     if not _gated:
         # الحكم على طلب المستخدم الأصلي بس: سياق الذاكرة المضاف بعدين ما يغيّرش الحكم
-        _orig_agents = [st[0] for st in parts["agents"]["orchestrator_agent"].plan(orig_text)]
-        if any(a in WRITE_AGENTS for a in _orig_agents):
+        _orig_plan = parts["agents"]["orchestrator_agent"].plan(orig_text)
+        if any(st[0] in WRITE_AGENTS or st[3] == "HIGH" for st in _orig_plan):
             _why = approval_gate(parts, approval_id, orig_text)
             if _why:
                 return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)

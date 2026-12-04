@@ -1,7 +1,8 @@
 // APEX gateway (Cloudflare Worker). نص وصوت من تليجرام، توقيع HMAC للنواة على Render،
 // موافقات بزر لمرة واحدة، Cron كل 10 دقايق يحافظ على النواة صاحية، وطابور احتياطي في Durable Object لو النواة وقعت.
 const enc = new TextEncoder();
-const DANGEROUS = /(احذف|امسح|حذف|ادفع|حوّل فلوس|deploy|publish|انشر|rm\s+-rf|drop\s+table|git\s+push)/i;
+const DANGEROUS = /(احذف|امسح|حذف|ادفع|حول\s*فلوس|deploy|publish|انشر|نشر|ارفع|رفع|rm\s+-rf|drop\s+table|git\s+push)/i;
+const normAr = (t) => String(t || '').replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا');
 
 export async function hmacHex(secret, ts, body) {
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -134,7 +135,7 @@ export async function handleTelegram(env, update) {
   }
   const text = (msg.text || '').trim();
   if (!text) return { ignored: 'empty' };
-  if (DANGEROUS.test(text) && env.STATE) {
+  if (DANGEROUS.test(normAr(text)) && env.STATE) {
     const a = await state(env, '/approval/create', { kind: 'task', payload: { text }, chat_id: msg.chat.id, ttl: 600 });
     await tg(env, 'sendMessage', { chat_id: msg.chat.id, text: `أمر حساس:\n${text.slice(0, 300)}\nتوافق؟ (10 دقايق، مرة واحدة)`, reply_markup: { inline_keyboard: [[{ text: 'نفّذ', callback_data: `y:${a.id}` }, { text: 'لا', callback_data: `n:${a.id}` }]] } });
     return { approval: 'asked', id: a.id };
