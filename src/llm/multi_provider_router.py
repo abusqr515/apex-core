@@ -32,7 +32,7 @@ DEFAULT_CHAINS = {
 }
 DAILY_LIMITS = {"openrouter": 50, "groq": 1000}
 # مهلة لكل مزود بالثواني: Gemini قصيرة لأن 503 عنده كانت بتاخد 14 إلى 20 ثانية قبل التبديل (قياس حي 2026-12-04)
-TIMEOUTS = {"gemini": 10, "groq": 15, "openrouter": 20}
+TIMEOUTS = {"gemini": 18, "groq": 15, "openrouter": 20}
 MIN_INTERVAL = {"gemini": 0.0, "groq": 0.05, "openrouter": 1.0}  # تباعد استرشادي من اختياري
 RETRY_STATUS = (0, 408, 429, 500, 502, 503, 504)
 
