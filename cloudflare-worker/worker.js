@@ -73,7 +73,10 @@ async function run(env, chatId, userId, payload) {
 
 // توجيه: أي تحديث مش لـAPEX بيتمرر لبوت Bell بدون تعديل، فكل ردود Bell الحالية بتفضل زي ما هي.
 // APEX بياخد بس: رسائل بتبدأ بـ apex أو /apex، وأزرار الموافقة y:/n:.
+// مفتاح الإيقاف: true = APEX متوقف تمامًا (كل التحديثات تتمرر لـBell وكرون النواة واقف). أمر المالك 22:26.
+export const APEX_OFF = false;
 export function isApex(update) {
+  if (APEX_OFF) return false;
   const m = update.message;
   if (m && typeof m.text === 'string' && /^\/?apex(\s|$)/i.test(m.text.trim())) return true;
   const cb = update.callback_query;
@@ -179,5 +182,5 @@ export default {
     }
     return j({ ok: false, error: 'not_found' }, 404);
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil(keepAlive(env)); },
+  async scheduled(event, env, ctx) { if (APEX_OFF) return; ctx.waitUntil(keepAlive(env)); },
 };
