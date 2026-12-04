@@ -235,6 +235,18 @@ def execute(parts, text, user_id=None, payload=None, complexity=None):
     orchestrator = parts["agents"]["orchestrator_agent"]
     steps = orchestrator.plan(text)
     nodes = parts["dag"].plan(text, steps)
+    import re as _re
+    _m = _re.search(r"https?://[^\s\u0600-\u06FF]+", text or "")
+    _url = _m.group(0).rstrip(".,)") if _m else None
+    _kept = []
+    for _n in nodes:
+        if getattr(_n, "agent", "") == "browser_ops_agent":
+            if _url:
+                _n.payload = dict(_n.payload or {}, url=_url)
+            else:
+                continue  # مفيش رابط في الطلب: الخلية مش قابلة للتنفيذ بدل ما تفشل
+        _kept.append(_n)
+    nodes = _kept
     if payload:
         for n in nodes:
             n.payload = dict(n.payload, **payload)
