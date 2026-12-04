@@ -96,6 +96,11 @@ class SupabaseRestStore:
             raise RuntimeError("audit insert failed: %s %s" % (status, data))
         return h
 
+    def tail_audit(self, limit=50):
+        status, data = _get_json(self._table("audit_events", "?select=ts,actor,action,detail&order=id.desc&limit=%d" % int(limit)),
+                                 self._headers(), self.timeout)
+        return data if status == 200 and isinstance(data, list) else []
+
     def audit_count(self):
         status, data = _get_json(self._table("audit_events", "?select=id"), self._headers(), self.timeout)
         return len(data) if status == 200 and isinstance(data, list) else 0

@@ -9,6 +9,7 @@
 """
 import base64
 import json
+from collections import deque
 import time
 import urllib.error
 import urllib.request
@@ -91,6 +92,7 @@ class MultiProviderRouter:
         self.failovers = 0
         self.calls = 0
         self.cache_hits = 0
+        self.recent_failures = deque(maxlen=20)
         self._load_usage()
 
     # ---- تتبع الاستهلاك اليومي (يثبت في Supabase/SQLite لو فيه store) ----
@@ -200,6 +202,8 @@ class MultiProviderRouter:
                     return {"ok": True, "text": text, "provider": provider, "model": model, "tier": tier,
                             "tokens": tokens, "attempts": attempts, "cached": False}
                 u["fails"] += 1
+                self.recent_failures.append({"ts": int(self._clock()), "provider": provider, "model": model,
+                                             "status": status, "text": str(text)[:120]})
                 if status in RETRY_STATUS:
                     continue  # المفتاح التالي لنفس المزود، وبعدها المزود التالي
                 break
@@ -223,7 +227,8 @@ class MultiProviderRouter:
         return {"calls": self.calls, "failovers": self.failovers, "cache_hits": self.cache_hits,
                 "usage": self.usage, "limits": self.limits, "day": self.used_day,
                 "providers": {p: len(k) for p, k in self.keys.items()},
-                "used_tokens": sum(v.get("tokens", 0) for v in self.usage.values()), "cap": None}
+                "used_tokens": sum(v.get("tokens", 0) for v in self.usage.values()), "cap": None,
+                "recent_failures": list(self.recent_failures)}
 
 
 def _multipart(fields, file_field, filename, mime, data):

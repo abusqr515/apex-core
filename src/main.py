@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .agents.browser_ops_agent import BrowserOpsAgent
@@ -299,6 +300,23 @@ class Handler(BaseHTTPRequestHandler):
                                     "cache": self.parts["cache"].stats(),
                                     "breaker": self.parts["breaker"].snapshot(),
                                     "heartbeat": {"ticks": self.parts["heartbeat"].ticks}})
+        if self.path.startswith("/log"):
+            q = urllib.parse.urlparse(self.path).query
+            try:
+                limit = max(1, min(200, int(urllib.parse.parse_qs(q).get("limit", ["50"])[0])))
+            except (ValueError, TypeError):
+                limit = 50
+            store = self.parts.get("store")
+            audit = []
+            if store is not None and hasattr(store, "tail_audit"):
+                try:
+                    audit = store.tail_audit(limit)
+                except Exception as e:  # noqa: BLE001
+                    audit = [{"error": str(e)[:120]}]
+            return self._send(200, {"ok": True, "audit": audit,
+                                    "router_failures": self.parts["router"].stats().get("recent_failures", [])[-20:],
+                                    "breaker": self.parts["breaker"].snapshot(),
+                                    "store": type(store).__name__ if store is not None else None})
         return self._send(404, {"ok": False, "error": "not_found"})
 
     def do_POST(self):
@@ -343,6 +361,23 @@ class Handler(BaseHTTPRequestHandler):
             decision = data.get("decision", "no")
             return self._send(200, {"ok": True, "id": aid, "decision": decision,
                                     "note": "الحالة نفسها محفوظة في KV عند البوابة؛ النواة بتنفذ بس بعد approved"})
+        if self.path.startswith("/log"):
+            q = urllib.parse.urlparse(self.path).query
+            try:
+                limit = max(1, min(200, int(urllib.parse.parse_qs(q).get("limit", ["50"])[0])))
+            except (ValueError, TypeError):
+                limit = 50
+            store = self.parts.get("store")
+            audit = []
+            if store is not None and hasattr(store, "tail_audit"):
+                try:
+                    audit = store.tail_audit(limit)
+                except Exception as e:  # noqa: BLE001
+                    audit = [{"error": str(e)[:120]}]
+            return self._send(200, {"ok": True, "audit": audit,
+                                    "router_failures": self.parts["router"].stats().get("recent_failures", [])[-20:],
+                                    "breaker": self.parts["breaker"].snapshot(),
+                                    "store": type(store).__name__ if store is not None else None})
         return self._send(404, {"ok": False, "error": "not_found"})
 
     def _seen(self, rid):

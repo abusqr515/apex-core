@@ -55,6 +55,11 @@ class SqliteStore:
         self.conn.commit()
         return cur.lastrowid
 
+    def tail_audit(self, limit=50):
+        rows = self.conn.execute("SELECT ts, actor, action, detail FROM audit_events ORDER BY id DESC LIMIT ?",
+                                 (int(limit),)).fetchall()
+        return [{"ts": r[0], "actor": r[1], "action": r[2], "detail": r[3]} for r in rows]
+
     def audit_count(self):
         return self.conn.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]
 
