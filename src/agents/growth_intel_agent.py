@@ -11,8 +11,9 @@ class GrowthIntelAgent(Agent):
         if self.router is None:
             return self.proof(task, False, {"error": "no_router"})
         prompt = payload.get("prompt") or ("حلل الطلب ده باختصار وبأرقام لو فيها أرقام: " + task)
-        res = self.router.generate(prompt, complexity=payload.get("complexity"))
+        excl = tuple(x for x in (payload.get("exclude_providers") or []) if x in ("gemini", "groq", "openrouter"))
+        res = self.router.generate(prompt, complexity=payload.get("complexity"), exclude_providers=excl)
         return self.proof(task, bool(res.get("ok")),
-                          {"model": res.get("model"), "tier": res.get("tier"),
+                          {"provider": res.get("provider"), "model": res.get("model"), "attempts": res.get("attempts"), "tier": res.get("tier"),
                            "tokens": res.get("tokens"), "text": (res.get("text") or "")[:400],
                            "error": res.get("error")})
