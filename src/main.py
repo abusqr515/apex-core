@@ -248,9 +248,15 @@ def execute(parts, text, user_id=None, payload=None, complexity=None):
                             {"goal": text, "risk": risk, "nodes": len(result["nodes"])})
     answer = _answer_text(text, proofs)
     parts["cache"].put(text, answer, {"task_id": task_id})
+    node_states = [{"agent": n.get("agent"), "status": n.get("status"),
+                    "error": (n.get("proof") or {}).get("evidence", {}).get("error") if isinstance(
+                        (n.get("proof") or {}).get("evidence"), dict) else None}
+                   for n in result["nodes"]]
+    failed = [n for n in node_states if n["status"] != "done"]
+    parts["store"].append_audit("core", "nodes", {"task_id": task_id, "failed": failed[:5]})
     return {"ok": result["ok"], "task_id": task_id, "risk": risk, "cached": False,
             "elapsed_ms": result["elapsed_ms"], "replans": result["replans"],
-            "proofs": proofs, "critic": critic, "answer": answer,
+            "proofs": proofs, "nodes": node_states, "critic": critic, "answer": answer,
             "breaker": parts["breaker"].snapshot()}
 
 
