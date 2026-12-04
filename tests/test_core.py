@@ -246,6 +246,16 @@ class TestCoreApprovalGate(unittest.TestCase):
         for t in ("نشر اختبار", "إنشر الصفحة", "أنشر الصفحة", "ارفع الملف", "حوّل فلوس لفلان", "رفع المحتوى"):
             r = execute(self.p, t); self.assertEqual(r.get("error"), "approval_required", t)
 
+    def test_polluted_plan_cannot_run_store_write(self):
+        # D-HYB-053: سياق الذاكرة أدخل store_ops في خطة طلب قراءة ونفّذ dispatch حي بدون موافقة
+        calls = []
+        so = self.p["agents"]["store_ops_agent"]; orig = so.run
+        so.run = lambda task, payload=None: calls.append(task) or orig(task, payload)
+        self.p["agents"]["personal_memory_agent"].build_context = lambda t, limit=3: t + " [سياق: متجر طلب مخزون]"
+        r = execute(self.p, "افحص الصفحة https://example.com")
+        self.assertEqual(calls, [])
+        self.assertTrue(any(n["agent"] == "store_ops_agent" and n["status"] != "done" for n in r["nodes"]))
+
     def test_read_only_unaffected(self):
         r = execute(self.p, "اشرح حالة النظام"); self.assertNotEqual(r.get("error"), "approval_required")
 

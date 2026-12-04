@@ -303,6 +303,7 @@ def execute(parts, text, user_id=None, payload=None, complexity=None, approval_i
         if _why:
             return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)
         _gated = True
+    _approved = _gated
     if not _gated:
         # الحكم على طلب المستخدم الأصلي بس: سياق الذاكرة المضاف بعدين ما يغيّرش الحكم
         _orig_plan = parts["agents"]["orchestrator_agent"].plan(orig_text)
@@ -310,6 +311,7 @@ def execute(parts, text, user_id=None, payload=None, complexity=None, approval_i
             _why = approval_gate(parts, approval_id, orig_text)
             if _why:
                 return _deny(parts, _why, orig_text, "task-%d" % int(time.time() * 1000), user_id)
+            _approved = True
     task_id = "task-%d" % int(time.time() * 1000)
     cached = parts["cache"].get(text)
     if cached:
@@ -347,6 +349,12 @@ def execute(parts, text, user_id=None, payload=None, complexity=None, approval_i
                 continue  # مفيش رابط في الطلب: الخلية مش قابلة للتنفيذ بدل ما تفشل
         _kept.append(_n)
     nodes = _kept
+    # خط دفاع أخير: أي عقدة كتابة خارجية في الخطة الفعلية (حتى لو دخلها سياق الذاكرة) ما تتنفذش بدون موافقة اتحققت فوق
+    if not _approved:
+        for _n in nodes:
+            if getattr(_n, "agent", "") in WRITE_AGENTS:
+                _n.status = "skipped"
+                _n.skip_reason = "approval_required"
     if effective_dry_run(parts):
         _d = []
         for _n in nodes:
