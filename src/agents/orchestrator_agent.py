@@ -6,6 +6,10 @@ PLAN_RULES = [
     (("صفحة", "موقع", "افحص", "اختبر"), "browser_ops_agent", "LOW"),
     (("متجر", "طلب", "مخزون", "منتج"), "store_ops_agent", "MEDIUM"),
     (("سوق", "منافس", "بحث", "تحليل"), "growth_intel_agent", "LOW"),
+    (("قارن", "مقارنة", "ابحث"), "research_analyst_agent", "LOW"),
+    (("صوت", "فرّغ", "فرغ", "صورة"), "voice_multimodal_agent", "LOW"),
+    (("تفضيل", "اتذكر", "افتكر", "احفظ"), "personal_memory_agent", "LOW"),
+    (("مهارة", "كرر", "متكرر"), "skill_synthesizer_agent", "MEDIUM"),
 ]
 
 

@@ -18,7 +18,12 @@ from .execution.cache import SemanticCache
 from .execution.dag import DynamicDAGOrchestrator
 from .execution.heartbeat import Heartbeat
 from .execution.redaction import redact, redact_dict
+from .agents.personal_memory_agent import PersonalMemoryAgent
+from .agents.research_analyst_agent import ResearchAnalystAgent
+from .agents.skill_synthesizer_agent import SkillSynthesizerAgent
+from .agents.voice_multimodal_agent import VoiceMultimodalAgent
 from .execution.router import DailyCapExceeded, SmartModelRouter
+from .llm.multi_provider_router import MultiProviderRouter
 from .execution.shadow_runner import ShadowRunner
 from .execution.skills import SkillRejected, SkillSynthesizer
 from .gateway import hmac_auth
@@ -29,7 +34,10 @@ from .memory.redis_store import Redis, RedisLock, TaskQueue
 from .memory.state_client import ApexStateClient, LocalLock, StateLock
 
 AGENTS = ("orchestrator_agent", "engineering_agent", "browser_ops_agent",
-          "store_ops_agent", "growth_intel_agent", "adversarial_critic_agent")
+          "store_ops_agent", "growth_intel_agent", "adversarial_critic_agent",
+          "voice_multimodal_agent", "personal_memory_agent", "research_analyst_agent", "skill_synthesizer_agent")
+# أسماء الأسطول العشرة في خطة Personal Ultra وما يقابلها في الكود
+FLEET_ALIASES = {"chief_orchestrator": "orchestrator_agent", "growth_content_agent": "growth_intel_agent"}
 
 
 def build(env=None, repo_dir=None):
@@ -39,6 +47,9 @@ def build(env=None, repo_dir=None):
     router = SmartModelRouter(cfg.gemini_keys, cfg.gemini_model_fast, cfg.gemini_model_deep,
                               cfg.daily_token_cap)
     cache = SemanticCache(threshold=cfg.cache_threshold)
+    if cfg.groq_keys or cfg.openrouter_keys:
+        router = MultiProviderRouter({"gemini": cfg.gemini_keys, "groq": cfg.groq_keys,
+                                      "openrouter": cfg.openrouter_keys}, store=store)
     breaker = CircuitBreaker(max_failures=3, cooldown_seconds=900)
     qdrant = QdrantStore(cfg.qdrant_url, cfg.qdrant_key)
     skills = SkillSynthesizer(os.path.join(repo_dir, "src", "skills", "learned"), store=store)
@@ -75,7 +86,14 @@ def build(env=None, repo_dir=None):
         "store_ops_agent": StoreOpsAgent(cfg.n8n_url, github=gh),
         "growth_intel_agent": GrowthIntelAgent(router=router, store=store),
         "adversarial_critic_agent": AdversarialCriticAgent(router=router, store=store),
+        "voice_multimodal_agent": VoiceMultimodalAgent(groq_keys=cfg.groq_keys, gemini_keys=cfg.gemini_keys,
+                                                       router=router, store=store),
+        "personal_memory_agent": PersonalMemoryAgent(router=router, store=store),
+        "research_analyst_agent": ResearchAnalystAgent(router=router, store=store),
+        "skill_synthesizer_agent": SkillSynthesizerAgent(skills=skills, router=router, store=store),
     }
+    for alias, real in FLEET_ALIASES.items():
+        agents[alias] = agents[real]
 
     def executor(agent_name, task, payload):
         agent = agents.get(agent_name)

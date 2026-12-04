@@ -27,8 +27,34 @@ class AdversarialCriticAgent(Agent):
                     issues.append({"kind": "proof_without_evidence", "agent": p.get("agent")})
         return {"ok": not issues, "issues": issues, "checked": len(proofs or [])}
 
+    def review_cross(self, text, proofs=None, high_importance=False, task=""):
+        """مراجعة حتمية أولًا، وللمهام عالية الأهمية صوت ثانٍ من مزود مختلف عن اللي نفّذ."""
+        res = self.review(text, proofs)
+        if high_importance and not proofs:
+            res["issues"].append({"kind": "missing_execution_proof", "detail": "مهمة عالية الأهمية بلا ExecutionProof"})
+            res["ok"] = False
+        cross = None
+        if high_importance and self.router is not None and hasattr(self.router, "cross_review"):
+            executors = [p.get("provider") for p in (proofs or []) if p and p.get("provider")]
+            executor = executors[0] if executors else None
+            cross = self.router.cross_review(text, executor, task=task)
+            if cross.get("ok") and cross.get("verdict") == "FAIL":
+                res["issues"].append({"kind": "cross_model_fail", "reviewer": cross.get("reviewer"),
+                                      "detail": cross.get("reason")})
+                res["ok"] = False
+            elif not cross.get("ok"):
+                res["issues"].append({"kind": "cross_review_unavailable", "detail": str(cross.get("error"))})
+                res["ok"] = False
+        res["cross"] = cross
+        return res
+
     def run(self, task, payload=None):
         payload = payload or {}
         text = payload.get("text") or task
-        res = self.review(text, payload.get("proofs"))
-        return self.proof(task, res["ok"], {"issues": res["issues"], "checked": res["checked"]})
+        high = payload.get("risk") in ("HIGH", "CRITICAL") or bool(payload.get("cross"))
+        res = self.review_cross(text, payload.get("proofs"), high_importance=high, task=task) if high \
+            else self.review(text, payload.get("proofs"))
+        ev = {"issues": res["issues"], "checked": res["checked"]}
+        if res.get("cross"):
+            ev["cross"] = {k: res["cross"].get(k) for k in ("verdict", "reviewer", "executor", "model")}
+        return self.proof(task, res["ok"], ev)

@@ -50,6 +50,8 @@ class Config:
         self.gemini_keys = [k.strip() for k in e.get("GEMINI_KEYS", "").split(",") if k.strip()]
         self.gemini_model_fast = e.get("GEMINI_MODEL_FAST", "gemini-flash-lite")
         self.gemini_model_deep = e.get("GEMINI_MODEL_DEEP", "gemini-flash")
+        self.groq_keys = [k.strip() for k in e.get("GROQ_API_KEY", "").split(",") if k.strip()]
+        self.openrouter_keys = [k.strip() for k in e.get("OPENROUTER_API_KEY", "").split(",") if k.strip()]
         self.daily_token_cap = _int(e, "DAILY_TOKEN_CAP", 200000)
         # السلوك
         self.heartbeat_minutes = _int(e, "HEARTBEAT_MINUTES", 60)
@@ -74,6 +76,7 @@ class Config:
             "n8n": self.n8n_url or "off",
             "playwright": self.playwright_url or "off",
             "gemini_keys": len(self.gemini_keys),
+            "groq_keys": len(self.groq_keys), "openrouter_keys": len(self.openrouter_keys),
             "daily_token_cap": self.daily_token_cap,
         }
 
