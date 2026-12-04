@@ -247,7 +247,8 @@ def live_flag(parts, force=False):
 
 def effective_dry_run(parts):
     cfg = parts["config"]
-    return bool(cfg.safe_mode) or (not live_flag(parts))
+    # مفتاح التشغيل الوحيد هو KV. غياب القيمة أو أي خطأ = مغلق.
+    return not live_flag(parts)
 
 def execute(parts, text, user_id=None, payload=None, complexity=None):
     """المسار الكامل: تصنيف خطورة → خطة DAG → تنفيذ الوكلاء → نقد → سجل تدقيق → دليل."""
