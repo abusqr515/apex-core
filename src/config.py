@@ -19,8 +19,8 @@ def _bool(env, name, default=False):
 class Config:
     def __init__(self, env=None):
         e = env if env is not None else os.environ
-        # LIVE_MODE=true بيطفّي DRY_RUN صراحةً. مفيد لما واجهة الاستضافة ترفض تعديل قيمة موجودة.
-        self.live_mode = _bool(e, "LIVE_MODE", False)
+        # APEX_LIVE=1 (أو LIVE_MODE=true) بيطفّي DRY_RUN صراحةً. مفيد لما واجهة الاستضافة ترفض تعديل قيمة موجودة.
+        self.live_mode = _bool(e, "APEX_LIVE", False) or _bool(e, "LIVE_MODE", False)
         self.dry_run = _bool(e, "DRY_RUN", True) and not self.live_mode
         self.port = _int(e, "PORT", 10000)
         # تليجرام
