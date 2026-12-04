@@ -171,7 +171,8 @@ def drain_queue(parts, limit=3, send=None):
 def healthz(parts, cfg=None):
     """يفحص الأصول المفعّلة فعلًا. أي أصل مش مفعّل بيتسجّل off بدل ما يتحسب سليم بالغلط."""
     cfg = cfg or parts["config"]
-    out = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "dry_run": cfg.dry_run}
+    out = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "dry_run": effective_dry_run(parts),
+           "live_flag": live_flag(parts), "safe_mode": bool(cfg.safe_mode)}
     out["store"] = parts["store"].health()
     out["locks"] = {"ok": True, "backend": parts["lock_backend"]}
     if parts.get("state") is not None:
@@ -223,6 +224,31 @@ def _probe(url, timeout=5):
         return {"ok": False, "error": type(e).__name__, "ms": int((time.time() - t0) * 1000)}
 
 
+
+_LIVE_CACHE = {"at": 0.0, "on": False}
+
+
+def live_flag(parts, force=False):
+    """مفتاح التشغيل في KV. الافتراضي مغلق: أي خطأ أو غياب للقيمة يعني dry_run."""
+    now = time.time()
+    if not force and now - _LIVE_CACHE["at"] < 20:
+        return _LIVE_CACHE["on"]
+    on = False
+    store = parts.get("store")
+    try:
+        row = store.get_task("live_mode") if store is not None else None
+        if isinstance(row, dict) and isinstance(row.get("payload"), dict):
+            on = bool(row["payload"].get("on"))
+    except Exception:  # noqa: BLE001
+        on = False
+    _LIVE_CACHE.update({"at": now, "on": on})
+    return on
+
+
+def effective_dry_run(parts):
+    cfg = parts["config"]
+    return bool(cfg.safe_mode) or (not live_flag(parts))
+
 def execute(parts, text, user_id=None, payload=None, complexity=None):
     """المسار الكامل: تصنيف خطورة → خطة DAG → تنفيذ الوكلاء → نقد → سجل تدقيق → دليل."""
     cfg = parts["config"]
@@ -247,6 +273,16 @@ def execute(parts, text, user_id=None, payload=None, complexity=None):
                 continue  # مفيش رابط في الطلب: الخلية مش قابلة للتنفيذ بدل ما تفشل
         _kept.append(_n)
     nodes = _kept
+    if effective_dry_run(parts):
+        _d = []
+        for _n in nodes:
+            if getattr(_n, "agent", "") in ("browser_ops_agent",):
+                _n.status = "skipped"
+                _n.skip_reason = "dry_run"
+                _d.append(_n)
+                continue
+            _d.append(_n)
+        nodes = _d
     if payload:
         for n in nodes:
             n.payload = dict(n.payload, **payload)
@@ -386,6 +422,12 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 _slots.release()
             return self._send(200, redact_dict(res))
+        if self.path.startswith("/api/v1/admin/live"):
+            on = bool(data.get("on"))
+            self.parts["store"].set_task("live_mode", "live", {"on": on})
+            self.parts["store"].append_audit("admin", "live_switch", {"on": on})
+            live_flag(self.parts, force=True)
+            return self._send(200, {"ok": True, "live": on, "dry_run": effective_dry_run(self.parts)})
         if self.path.startswith("/api/v1/approval"):
             aid = data.get("id")
             decision = data.get("decision", "no")
