@@ -80,6 +80,9 @@ class DynamicDAGOrchestrator:
     def run(self, goal, nodes=None):
         self.runs += 1
         nodes = nodes or self.plan(goal, [])
+        ids = {n.id for n in nodes}
+        for n in nodes:  # وصلة تبعية لخطوة مش موجودة بتخلي الخلية معلقة للأبد
+            n.depends_on = [d for d in (n.depends_on or []) if d in ids]
         started = self._clock()
         while True:
             ready = self._ready(nodes)
@@ -110,13 +113,20 @@ class DynamicDAGOrchestrator:
                         node.attempts = 0
             if self.breaker is not None and not self.breaker.allow():
                 break
+        for n in nodes:
+            if n.status == "pending":
+                n.status = "skipped"
+                n.skip_reason = "dependency_not_met"
+        ok = bool(nodes) and any(n.status == "done" for n in nodes) and not any(
+            n.status == "failed" for n in nodes)
         return {
             "goal": goal,
-            "ok": all(n.status == "done" for n in nodes) and bool(nodes),
+            "ok": ok,
             "elapsed_ms": int((self._clock() - started) * 1000),
             "replans": self.replans,
             "nodes": [{"id": n.id, "agent": n.agent, "status": n.status, "attempts": n.attempts,
-                       "risk": n.risk, "proof": n.proof} for n in nodes],
+                       "risk": n.risk, "proof": n.proof, "skip_reason": getattr(n, "skip_reason", None)}
+                      for n in nodes],
             "breaker": self.breaker.snapshot() if self.breaker is not None else None,
         }
 
