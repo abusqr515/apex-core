@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: apex-core
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: DRY_RUN
+        value: "false"
+      - key: INTERNAL_HMAC_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: GEMINI_KEYS
+        sync: false
+      - key: TG_TOKEN
+        sync: false
+      - key: ALERT_CHAT_ID
+        sync: false
+      - key: APEX_STATE_URL
+        sync: false
+      - key: APEX_STATE_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false

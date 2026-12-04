@@ -1,0 +1,16 @@
+name: store_ops
+on:
+  workflow_dispatch:
+    inputs:
+      task: { description: 'task', required: true }
+      payload: { description: 'json payload', required: false, default: '{}' }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/store_ops.py
+        env:
+          APEX_TASK: ${{ inputs.task }}
+          APEX_PAYLOAD: ${{ inputs.payload }}

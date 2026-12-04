@@ -1,0 +1,12 @@
+name = "apex-gateway"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+[triggers]
+crons = ["*/10 * * * *"]
+[[kv_namespaces]]
+binding = "KV"
+id = "REPLACE_WITH_KV_ID"
+[[services]]
+binding = "STATE"
+service = "apex-state"
+# الأسرار بـ wrangler secret put: TG_TOKEN TG_WEBHOOK_SECRET OWNER_USER_ID ALERT_CHAT_ID INTERNAL_HMAC_SECRET APEX_KEY CORE_URL

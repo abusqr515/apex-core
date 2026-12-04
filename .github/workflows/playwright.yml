@@ -1,0 +1,18 @@
+name: playwright
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: 'target url', required: true }
+      mode: { description: 'text or shot', required: false, default: 'text' }
+jobs:
+  browse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm i playwright@1 && npx playwright install --with-deps chromium
+      - run: node scripts/browse.mjs "${{ inputs.url }}" "${{ inputs.mode }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: result, path: out/ }

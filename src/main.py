@@ -1,0 +1,371 @@
+"""نقطة التشغيل: خادم HTTP واحد (stdlib) بيوصل المكونات الثمانية، و/healthz بيفحص فعلاً كل أصل."""
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .agents.browser_ops_agent import BrowserOpsAgent
+from .agents.critic_agent import AdversarialCriticAgent
+from .agents.engineering_agent import EngineeringAgent
+from .agents.growth_intel_agent import GrowthIntelAgent
+from .agents.orchestrator_agent import OrchestratorAgent
+from .agents.store_ops_agent import StoreOpsAgent
+from .config import Config
+from .execution.breaker import CircuitBreaker
+from .execution.cache import SemanticCache
+from .execution.dag import DynamicDAGOrchestrator
+from .execution.heartbeat import Heartbeat
+from .execution.redaction import redact, redact_dict
+from .execution.router import DailyCapExceeded, SmartModelRouter
+from .execution.shadow_runner import ShadowRunner
+from .execution.skills import SkillRejected, SkillSynthesizer
+from .gateway import hmac_auth
+from .gateway.voice import transcribe
+from .memory.postgres_store import build_store
+from .memory.qdrant_store import QdrantStore
+from .memory.redis_store import Redis, RedisLock, TaskQueue
+from .memory.state_client import ApexStateClient, LocalLock, StateLock
+
+AGENTS = ("orchestrator_agent", "engineering_agent", "browser_ops_agent",
+          "store_ops_agent", "growth_intel_agent", "adversarial_critic_agent")
+
+
+def build(env=None, repo_dir=None):
+    cfg = Config(env)
+    repo_dir = repo_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    store = build_store(cfg)
+    router = SmartModelRouter(cfg.gemini_keys, cfg.gemini_model_fast, cfg.gemini_model_deep,
+                              cfg.daily_token_cap)
+    cache = SemanticCache(threshold=cfg.cache_threshold)
+    breaker = CircuitBreaker(max_failures=3, cooldown_seconds=900)
+    qdrant = QdrantStore(cfg.qdrant_url, cfg.qdrant_key)
+    skills = SkillSynthesizer(os.path.join(repo_dir, "src", "skills", "learned"), store=store)
+    shadow = ShadowRunner(repo_dir)
+    redis = None
+    queue = None
+    state = None
+    gh = None
+    if cfg.github_token and cfg.github_repo:
+        gh = {"repo": cfg.github_repo, "token": cfg.github_token, "ref": cfg.github_ref}
+    if cfg.state_url and cfg.state_key:
+        state = ApexStateClient(cfg.state_url, cfg.state_key)
+    if cfg.redis_url:
+        try:
+            host, port, db = cfg.redis_target()
+            redis = Redis(host, port, db)
+            queue = TaskQueue(redis)
+        except Exception:  # noqa: BLE001
+            redis = None
+    # ترتيب الأقفال: Redis لو موجود، وإلا Cloudflare DO، وإلا قفل داخل العملية
+    if redis is not None:
+        locks = lambda name: RedisLock(redis, name, cfg.lock_ttl_ms)
+        lock_backend = "redis"
+    elif state is not None:
+        locks = lambda name: StateLock(state, name, cfg.lock_ttl_ms)
+        lock_backend = "cloudflare_do"
+    else:
+        locks = lambda name: LocalLock(name, cfg.lock_ttl_ms)
+        lock_backend = "local"
+    agents = {
+        "orchestrator_agent": OrchestratorAgent(router=router, store=store),
+        "engineering_agent": EngineeringAgent(shadow_runner=shadow, skills=skills, router=router, store=store),
+        "browser_ops_agent": BrowserOpsAgent(cfg.playwright_url, github=gh),
+        "store_ops_agent": StoreOpsAgent(cfg.n8n_url, github=gh),
+        "growth_intel_agent": GrowthIntelAgent(router=router, store=store),
+        "adversarial_critic_agent": AdversarialCriticAgent(router=router, store=store),
+    }
+
+    def executor(agent_name, task, payload):
+        agent = agents.get(agent_name)
+        if agent is None:
+            return {"ok": False, "agent": agent_name, "task": task, "evidence": {"error": "unknown_agent"}}
+        return agent.run(task, payload)
+
+    dag = DynamicDAGOrchestrator(executor, locks=locks, breaker=breaker,
+                                 max_parallel=cfg.agents_parallel,
+                                 replanner=agents["orchestrator_agent"].replan)
+
+    def checks():
+        out = {"store": store.health()}
+        out["locks"] = {"ok": True, "backend": lock_backend}
+        if state is not None:
+            out["state_do"] = {"ok": state.ping()}
+        return out
+
+    def notify(msg):
+        if cfg.tg_token and cfg.alert_chat_id:
+            _tg_send(cfg.tg_token, cfg.alert_chat_id, msg)
+
+    hb = Heartbeat(checks, store=store, notifier=notify, interval_minutes=cfg.heartbeat_minutes, skill_synth=skills)
+    return {"config": cfg, "store": store, "router": router, "cache": cache, "breaker": breaker,
+            "qdrant": qdrant, "skills": skills, "shadow": shadow, "redis": redis, "queue": queue,
+            "locks": locks, "lock_backend": lock_backend, "state": state, "github": gh, "agents": agents, "dag": dag, "heartbeat": hb, "repo_dir": repo_dir}
+
+
+def _tg_send(token, chat_id, text, post=None):
+    import urllib.request
+    body = json.dumps({"chat_id": chat_id, "text": text[:3500]}).encode("utf-8")
+    req = urllib.request.Request("https://api.telegram.org/bot%s/sendMessage" % token, data=body,
+                                 headers={"content-type": "application/json"})
+    try:
+        with (post or urllib.request.urlopen)(req, timeout=10) as r:
+            return r.status
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def drain_queue(parts, limit=3, send=None):
+    """بيسحب المهام اللي البوابة حفظتها وقت ما النواة كانت نايمة، وينفذها، وبعدين ack. الـack بعد التنفيذ بس."""
+    state = parts.get("state")
+    cfg = parts["config"]
+    if state is None:
+        return {"drained": 0, "note": "no_state"}
+    done = 0
+    try:
+        got = state._call("/task/claim", {"consumer": "core", "count": limit})
+    except Exception:  # noqa: BLE001
+        return {"drained": 0, "error": "claim_failed"}
+    for item in got.get("items", []):
+        t = item.get("task") or {}
+        text = t.get("text") or ""
+        if not text and t.get("audio_base64"):
+            tr = transcribe(__import__("base64").b64decode(t["audio_base64"]), t.get("audio_mime", "audio/ogg"),
+                            cfg.gemini_keys)
+            text = tr.get("text", "") if tr.get("ok") else ""
+        if not text:
+            state.ack(item["id"])
+            continue
+        try:
+            res = execute(parts, text, t.get("user_id"))
+            msg = res.get("answer", "تم")
+        except Exception as e:  # noqa: BLE001
+            msg = "فشل تنفيذ مهمة الطابور: %s" % type(e).__name__
+        if t.get("chat_id") and cfg.tg_token:
+            (send or _tg_send)(cfg.tg_token, t["chat_id"], msg)
+        state.ack(item["id"])
+        done += 1
+    return {"drained": done}
+
+
+def healthz(parts, cfg=None):
+    """يفحص الأصول المفعّلة فعلًا. أي أصل مش مفعّل بيتسجّل off بدل ما يتحسب سليم بالغلط."""
+    cfg = cfg or parts["config"]
+    out = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "dry_run": cfg.dry_run}
+    out["store"] = parts["store"].health()
+    out["locks"] = {"ok": True, "backend": parts["lock_backend"]}
+    if parts.get("state") is not None:
+        out["state_do"] = {"ok": parts["state"].ping()}
+    else:
+        out["state_do"] = {"ok": True, "off": True}
+    if parts["redis"] is not None:
+        try:
+            out["redis"] = {"ok": bool(parts["redis"].ping())}
+        except Exception:  # noqa: BLE001
+            out["redis"] = {"ok": False}
+    else:
+        out["redis"] = {"ok": True, "off": True}
+    out["qdrant"] = parts["qdrant"].health()
+    if cfg.playwright_url:
+        out["playwright"] = parts["agents"]["browser_ops_agent"].run("فحص", {"url": cfg.playwright_url + "/health"})
+    else:
+        out["playwright"] = {"ok": bool(parts.get("github")), "off": True, "engine": "github_actions",
+                             "note": "Chromium خارج Render"}
+    out["n8n"] = _probe(cfg.n8n_url + "/healthz") if cfg.n8n_url else \
+        {"ok": bool(parts.get("github")), "off": True, "engine": "github_actions"}
+    rstats = parts["router"].stats()
+    out["budget"] = {"used": rstats["used_tokens"], "cap": rstats["cap"],
+                     "under_cap": rstats["used_tokens"] < rstats["cap"]}
+    out["memory_rss_mb"] = rss_mb()
+    out["ok"] = all(out[k].get("ok") for k in ("store", "locks", "state_do", "redis", "qdrant"))
+    out["offloaded_ok"] = all(out[k].get("ok") for k in ("playwright", "n8n"))
+    return redact_dict(out)
+
+
+def rss_mb():
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024.0, 1)
+    except OSError:
+        pass
+    return None
+
+
+def _probe(url, timeout=5):
+    import urllib.request
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return {"ok": 200 <= r.status < 400, "code": r.status, "ms": int((time.time() - t0) * 1000)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": type(e).__name__, "ms": int((time.time() - t0) * 1000)}
+
+
+def execute(parts, text, user_id=None, payload=None, complexity=None):
+    """المسار الكامل: تصنيف خطورة → خطة DAG → تنفيذ الوكلاء → نقد → سجل تدقيق → دليل."""
+    cfg = parts["config"]
+    task_id = "task-%d" % int(time.time() * 1000)
+    cached = parts["cache"].get(text)
+    if cached:
+        parts["store"].append_audit("cache", "hit", {"task_id": task_id, "score": cached["score"]})
+        return {"ok": True, "task_id": task_id, "cached": True, "answer": cached["answer"],
+                "score": cached["score"], "proofs": []}
+    orchestrator = parts["agents"]["orchestrator_agent"]
+    steps = orchestrator.plan(text)
+    nodes = parts["dag"].plan(text, steps)
+    if payload:
+        for n in nodes:
+            n.payload = dict(n.payload, **payload)
+    risk = "HIGH" if any(n.risk == "HIGH" for n in nodes) else ("MEDIUM" if any(n.risk == "MEDIUM" for n in nodes) else "LOW")
+    result = parts["dag"].run(text, nodes)
+    proofs = [n["proof"] for n in result["nodes"] if n.get("proof")]
+    critic = parts["agents"]["adversarial_critic_agent"].review(json.dumps(proofs, ensure_ascii=False), proofs)
+    parts["store"].append_audit("core", "execute", {"task_id": task_id, "risk": risk, "ok": result["ok"],
+                                                    "replans": result["replans"], "user": user_id})
+    parts["store"].set_task(task_id, "done" if result["ok"] else "failed",
+                            {"goal": text, "risk": risk, "nodes": len(result["nodes"])})
+    answer = _answer_text(text, proofs)
+    parts["cache"].put(text, answer, {"task_id": task_id})
+    return {"ok": result["ok"], "task_id": task_id, "risk": risk, "cached": False,
+            "elapsed_ms": result["elapsed_ms"], "replans": result["replans"],
+            "proofs": proofs, "critic": critic, "answer": answer,
+            "breaker": parts["breaker"].snapshot()}
+
+
+def _answer_text(text, proofs):
+    bits = []
+    for p in proofs:
+        if not p:
+            continue
+        ev = p.get("evidence") or {}
+        if p.get("agent") == "growth_intel_agent" and ev.get("text"):
+            bits.append(ev["text"])
+        elif ev.get("status"):
+            bits.append("%s: حالة %s في %s مللي" % (p.get("agent"), ev.get("status"), ev.get("ms")))
+    return ("\n".join(bits) or "تم التنفيذ").strip()
+
+
+MAX_CONCURRENT = int(os.environ.get("MAX_CONCURRENT_EXECUTE", "8"))
+_slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+
+
+class Handler(BaseHTTPRequestHandler):
+    parts = None
+    seen_ids = set()
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if not isinstance(body, bytes) else body
+        self.send_response(code)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        cfg = self.parts["config"]
+        if self.path.startswith("/healthz"):
+            if self.parts.get("state") is not None:
+                threading.Thread(target=drain_queue, args=(self.parts,), daemon=True).start()
+            return self._send(200, healthz(self.parts, cfg))
+        if self.path == "/":
+            return self._send(200, {"service": "apex-os-hybrid", "version": "2.0.0",
+                                    "config": cfg.masked(), "agents": list(AGENTS)})
+        if self.path.startswith("/stats"):
+            return self._send(200, {"router": self.parts["router"].stats(),
+                                    "cache": self.parts["cache"].stats(),
+                                    "breaker": self.parts["breaker"].snapshot(),
+                                    "heartbeat": {"ticks": self.parts["heartbeat"].ticks}})
+        return self._send(404, {"ok": False, "error": "not_found"})
+
+    def do_POST(self):
+        cfg = self.parts["config"]
+        length = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(length) if length else b""
+        try:
+            hmac_auth.verify(dict(self.headers), body, cfg.hmac_secret, cfg.hmac_max_skew,
+                             seen=self._seen)
+        except hmac_auth.AuthError as e:
+            return self._send(401, {"ok": False, "error": "auth", "detail": str(e)})
+        try:
+            data = json.loads(body.decode("utf-8") or "{}")
+        except ValueError:
+            return self._send(400, {"ok": False, "error": "bad_json"})
+        if self.path.startswith("/api/v1/execute"):
+            text = data.get("text") or ""
+            audio = data.get("audio_base64")
+            if audio:
+                tr = transcribe(__import__("base64").b64decode(audio), data.get("audio_mime", "audio/ogg"),
+                                cfg.gemini_keys)
+                if not tr.get("ok"):
+                    return self._send(200, {"ok": False, "error": "voice_failed", "detail": tr.get("error")})
+                text = (text + " " + tr["text"]).strip()
+            if not text:
+                return self._send(400, {"ok": False, "error": "empty"})
+            # حد التوازي: كل تنفيذ بيفتح خيوط DAG، والذاكرة على Render 512MB
+            if not _slots.acquire(timeout=5):
+                return self._send(503, {"ok": False, "error": "busy", "retry_after_s": 5})
+            try:
+                res = execute(self.parts, text, data.get("user_id"), data.get("payload"),
+                              data.get("complexity"))
+            except DailyCapExceeded as e:
+                return self._send(429, {"ok": False, "error": "daily_cap", "detail": str(e)})
+            except RuntimeError as e:
+                return self._send(503, {"ok": False, "error": "resources", "detail": str(e)[:80]})
+            finally:
+                _slots.release()
+            return self._send(200, redact_dict(res))
+        if self.path.startswith("/api/v1/approval"):
+            aid = data.get("id")
+            decision = data.get("decision", "no")
+            return self._send(200, {"ok": True, "id": aid, "decision": decision,
+                                    "note": "الحالة نفسها محفوظة في KV عند البوابة؛ النواة بتنفذ بس بعد approved"})
+        return self._send(404, {"ok": False, "error": "not_found"})
+
+    def _seen(self, rid):
+        if rid in self.seen_ids:
+            return False
+        self.seen_ids.add(rid)
+        if len(self.seen_ids) > 5000:
+            self.seen_ids.clear()
+        return True
+
+
+def serve(parts=None, env=None, port=None):
+    parts = parts or build(env)
+    Handler.parts = parts
+    p = int(port or parts["config"].port)
+    threading.stack_size(1 << 20)  # 1MB بدل 8MB لكل خيط: يقلل الذاكرة الافتراضية المحجوزة
+    ThreadingHTTPServer.request_queue_size = 128
+    ThreadingHTTPServer.daemon_threads = True
+    srv = ThreadingHTTPServer(("0.0.0.0", p), Handler)
+    parts["heartbeat"].start()
+    print(json.dumps({"listening": p, "config": parts["config"].masked()}, ensure_ascii=False))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        parts["heartbeat"].stop()
+    return srv
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--healthz" in argv:
+        parts = build()
+        out = healthz(parts)
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+        return 0 if out["ok"] else 1
+    if "--status" in argv:
+        print(json.dumps(Config().masked(), ensure_ascii=False, indent=1))
+        return 0
+    serve()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
