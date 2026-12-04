@@ -23,7 +23,7 @@ GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 DEFAULT_CHAINS = {
-    "deep": [("gemini", "gemini-3.8-flash"), ("groq", "openai/gpt-oss-120b"),
+    "deep": [("gemini", "gemini-3.5-flash-lite"), ("groq", "openai/gpt-oss-120b"),
              ("openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free")],
     "fast": [("groq", "openai/gpt-oss-20b"), ("gemini", "gemini-3.5-flash-lite"),
              ("openrouter", "openrouter/free")],
