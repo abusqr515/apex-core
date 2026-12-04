@@ -16,9 +16,10 @@ class VoiceMultimodalAgent(Agent):
         self.gemini_keys = list(gemini_keys or [])
         self._post = post
 
-    def transcribe(self, audio_bytes, mime="audio/ogg"):
+    def transcribe(self, audio_bytes, mime="audio/ogg", language=None):
+        self.language = language
         if self.groq_keys:
-            r = groq_transcribe(audio_bytes, self.groq_keys[0], mime=mime, post=self._post)
+            r = groq_transcribe(audio_bytes, self.groq_keys[0], mime=mime, language=self.language, post=self._post)
             if r["ok"]:
                 r["provider"] = "groq"
                 return r

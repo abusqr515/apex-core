@@ -242,11 +242,14 @@ def _multipart(fields, file_field, filename, mime, data):
     return b"".join(out), "multipart/form-data; boundary=" + b
 
 
-def groq_transcribe(audio_bytes, key, mime="audio/ogg", model="whisper-large-v3", language="ar", post=None, timeout=60):
+def groq_transcribe(audio_bytes, key, mime="audio/ogg", model="whisper-large-v3", language=None, post=None, timeout=60):
     """تفريغ صوت عبر Groq Whisper. بيرجع {ok, text, model, error}."""
     if not key:
         return {"ok": False, "text": "", "error": "no_key"}
-    body, ctype = _multipart({"model": model, "language": language, "response_format": "json"},
+    fields = {"model": model, "response_format": "json"}
+    if language:
+        fields["language"] = language
+    body, ctype = _multipart(fields,
                              "file", "voice.ogg", mime, audio_bytes)
     status, data = (post or http_post)(GROQ_STT_URL, {"authorization": "Bearer " + key, "content-type": ctype}, body)
     if status == 200 and isinstance(data, dict) and data.get("text") is not None:
