@@ -152,6 +152,9 @@ class Fleet(unittest.TestCase):
         self.assertIsInstance(parts["router"], MultiProviderRouter)
         for n in fleet:
             self.assertTrue(callable(parts["agents"][n].run))
+        from src.main import healthz
+        h = healthz(parts)
+        self.assertTrue(h["budget"]["under_cap"]); self.assertTrue(h["ok"])
         pr = parts["agents"]["personal_memory_agent"].run("ردود")
         self.assertTrue(pr["ok"])
 

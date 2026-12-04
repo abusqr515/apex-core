@@ -194,7 +194,7 @@ def healthz(parts, cfg=None):
         {"ok": bool(parts.get("github")), "off": True, "engine": "github_actions"}
     rstats = parts["router"].stats()
     out["budget"] = {"used": rstats["used_tokens"], "cap": rstats["cap"],
-                     "under_cap": rstats["used_tokens"] < rstats["cap"]}
+                     "under_cap": rstats["cap"] is None or rstats["used_tokens"] < rstats["cap"]}
     out["memory_rss_mb"] = rss_mb()
     out["ok"] = all(out[k].get("ok") for k in ("store", "locks", "state_do", "redis", "qdrant"))
     out["offloaded_ok"] = all(out[k].get("ok") for k in ("playwright", "n8n"))
