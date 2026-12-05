@@ -10,7 +10,7 @@
 | الميزة | كانت | البديل الحالي |
 |---|---|---|
 | Playwright | Chromium محلي | GitHub Actions workflow_dispatch، النتيجة artifact (غير متزامن) |
-| n8n | محلي | `store_ops.yml` على GitHub Actions. **حاليًا placeholder يسجل المهمة فقط** ومحتاج وصل الـAPIs الحقيقية |
+| n8n | محلي | `store_ops.yml` على GitHub Actions. **حاليًا بيسجل المهمة فقط (recorded_only)** ومحتاج وصل الـAPIs الحقيقية |
 | Redis | محلي | أقفال وطابور وموافقات على Cloudflare DO. لو `REDIS_URL` موجود (مثلا Render Key Value) النواة بتستخدمه |
 | Qdrant | محلي، مجموعتين | الكاش الدلالي داخل العملية. الكود يدعم Qdrant بعيد لو `QDRANT_URL` اتضبط. المجموعتان بيتعملوا تلقائيًا وقتها |
 
